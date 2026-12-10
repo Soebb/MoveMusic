@@ -1,6 +1,10 @@
 name: Build and Release MoveMusic APK
 
 on:
+  # Build an APK directly when the dedicated bug-fix branch is updated.
+  push:
+    branches:
+      - fix/manual-next-queue
   # Build the installable experimental Release APK for pull requests.
   pull_request:
     branches:
