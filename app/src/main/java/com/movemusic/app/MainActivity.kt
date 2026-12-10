@@ -1103,22 +1103,25 @@ class MainActivity : ComponentActivity() {
                 // (including the system Back button) while the first tracks load.
                 val batchSize = 10
                 fun addNextBatch(start: Int) {
-                    if (requestToken != playbackRequestToken || player !== controller ||
-                        controller.currentMediaItem?.mediaId != song.id.toString()) return
+                    // Automatic track transitions must not cancel queue filling.
+                    // A newer explicit play request is still detected by requestToken.
+                    if (requestToken != playbackRequestToken || player !== controller) return
                     try {
                         if (start >= nextItems.size) return
                         val end = (start + batchSize).coerceAtMost(nextItems.size)
-                        val insertionIndex = controller.currentMediaItemIndex + 1 +
-                            (start)
-                        controller.addMediaItems(insertionIndex, nextItems.subList(start, end))
+                        // Append to the queue tail so fast manual skips or automatic
+                        // transitions cannot make later batches land out of order.
+                        controller.addMediaItems(
+                            controller.mediaItemCount,
+                            nextItems.subList(start, end)
+                        )
                         uiHandler.postDelayed({ addNextBatch(end) }, 40L)
                     } catch (_: Exception) {
                         // Keep current playback running if queue completion fails.
                     }
                 }
                 fun addPreviousBatch(endExclusive: Int) {
-                    if (requestToken != playbackRequestToken || player !== controller ||
-                        controller.currentMediaItem?.mediaId != song.id.toString()) return
+                    if (requestToken != playbackRequestToken || player !== controller) return
                     try {
                         if (endExclusive <= 0) {
                             addNextBatch(0)
