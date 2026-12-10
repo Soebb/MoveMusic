@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
     private var searchQuery = ""
     private var searchField: EditText? = null
     private var searchContainer: LinearLayout? = null
+    private var playlistBackupActionsView: LinearLayout? = null
     private var pendingDeletionSong: Song? = null
     private val playlistBackupExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -348,6 +349,7 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 5, 0, 5)
         }
+        playlistBackupActionsView = playlistBackupActions
         val backupButtonParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
             marginStart = (2 * resources.displayMetrics.density).toInt()
             marginEnd = (2 * resources.displayMetrics.density).toInt()
@@ -576,6 +578,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshBody() {
+        playlistBackupActionsView?.visibility =
+            if (currentPlaylist == "همه آهنگ‌ها") View.VISIBLE else View.GONE
         body.removeAllViews()
         body.addView(label(
             if (searchQuery.isEmpty()) currentPlaylist else "نتایج جست‌وجو",
@@ -969,7 +973,7 @@ class MainActivity : ComponentActivity() {
             .setTitle("بازیابی پلی‌لیست‌ها")
             .setMessage(
                 "${imported.size} پلی‌لیست و $trackCount آهنگ در فایل پیدا شد.\n" +
-                    "در حالت ادغام، آهنگ‌ها به پلی‌لیست‌های موجود اضافه می‌شوند. " +
+                    "در حالت ادغام، پلی‌لیست‌ها به پلی‌لیست‌های موجود اضافه می‌شوند. " +
                     "در حالت جایگزینی، فقط پلی‌لیست‌های هم‌نام با نسخه بک‌آپ جایگزین می‌شوند."
             )
             .setNegativeButton("انصراف", null)
