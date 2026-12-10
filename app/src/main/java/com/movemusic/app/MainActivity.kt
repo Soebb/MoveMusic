@@ -42,7 +42,17 @@ import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import coil3.size.Precision
 
-data class Song(val id: Long, val title: String, val artist: String, val albumId: Long, val uri: Uri, val stableKey: String)
+data class Song(
+    val id: Long,
+    val title: String,
+    val artist: String,
+    val albumId: Long,
+    val uri: Uri,
+    val stableKey: String,
+    val displayName: String,
+    val duration: Long,
+    val size: Long
+)
 
 class MainActivity : ComponentActivity() {
     private val blue = 0xFF168BFF.toInt()
@@ -80,7 +90,18 @@ class MainActivity : ComponentActivity() {
     private var searchQuery = ""
     private var searchField: EditText? = null
     private var searchContainer: LinearLayout? = null
+    private var playlistBackupActionsView: LinearLayout? = null
     private var pendingDeletionSong: Song? = null
+    private val playlistBackupExportLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) exportPlaylists(uri)
+    }
+    private val playlistBackupImportLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) importPlaylists(uri)
+    }
     private val deletePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -232,7 +253,8 @@ class MainActivity : ComponentActivity() {
                             Song(
                                 id, title, artist, cursor.getLong(albumIdCol),
                                 ContentUris.withAppendedId(collection, id),
-                                stableTrackKey(title, artist, displayName, duration, size)
+                                stableTrackKey(title, artist, displayName, duration, size),
+                                displayName, duration, size
                             )
                         )
                     }
@@ -322,6 +344,23 @@ class MainActivity : ComponentActivity() {
         nav.addView(button("+ جدید") { createPlaylist() })
         nav.addView(button("⌕ جست‌وجو") { toggleSearch() })
         root.addView(nav)
+        val playlistBackupActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 5, 0, 5)
+        }
+        playlistBackupActionsView = playlistBackupActions
+        val backupButtonParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
+            marginStart = (2 * resources.displayMetrics.density).toInt()
+            marginEnd = (2 * resources.displayMetrics.density).toInt()
+        }
+        playlistBackupActions.addView(button("بک‌آپ پلی‌لیست‌ها") {
+            playlistBackupExportLauncher.launch("MoveMusic-playlists-${System.currentTimeMillis()}.json")
+        }, backupButtonParams)
+        playlistBackupActions.addView(button("بازیابی پلی‌لیست‌ها") {
+            playlistBackupImportLauncher.launch(arrayOf("application/json", "text/json", "*/*"))
+        }, backupButtonParams)
+        root.addView(playlistBackupActions)
         searchContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -539,6 +578,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshBody() {
+        playlistBackupActionsView?.visibility =
+            if (currentPlaylist == "همه آهنگ‌ها") View.VISIBLE else View.GONE
         body.removeAllViews()
         body.addView(label(
             if (searchQuery.isEmpty()) currentPlaylist else "نتایج جست‌وجو",
@@ -841,6 +882,128 @@ class MainActivity : ComponentActivity() {
                 )
             }
             .show()
+    }
+
+    private fun exportPlaylists(destination: Uri) {
+        val playlistSnapshot = playlists.mapValues { it.value.toList() }
+        val songSnapshot = songs.associateBy { it.stableKey }
+        Thread {
+            try {
+                val root = JSONObject()
+                    .put("format", "MoveMusicPlaylistBackup")
+                    .put("version", 1)
+                    .put("createdAt", System.currentTimeMillis())
+                val playlistArray = JSONArray()
+                playlistSnapshot.forEach { (name, keys) ->
+                    val tracks = JSONArray()
+                    keys.forEach { key ->
+                        val song = songSnapshot[key]
+                        val track = JSONObject().put("stableKey", key)
+                        if (song != null) {
+                            track.put("title", song.title)
+                                .put("artist", song.artist)
+                                .put("displayName", song.displayName)
+                                .put("duration", song.duration)
+                                .put("size", song.size)
+                        }
+                        tracks.put(track)
+                    }
+                    playlistArray.put(JSONObject().put("name", name).put("tracks", tracks))
+                }
+                root.put("playlists", playlistArray)
+                contentResolver.openOutputStream(destination)?.use { output ->
+                    output.write(root.toString(2).toByteArray(Charsets.UTF_8))
+                    output.flush()
+                } ?: throw java.io.IOException("Cannot open backup destination")
+                runOnUiThread {
+                    val count = playlistSnapshot.values.sumOf { it.size }
+                    toast("بک‌آپ ${playlistSnapshot.size} پلی‌لیست و $count آهنگ ذخیره شد.")
+                }
+            } catch (_: Exception) {
+                runOnUiThread { toast("ساخت فایل بک‌آپ ناموفق بود.") }
+            }
+        }.start()
+    }
+
+    private fun importPlaylists(source: Uri) {
+        Thread {
+            try {
+                val json = contentResolver.openInputStream(source)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                } ?: throw java.io.IOException("Cannot open backup file")
+                val root = JSONObject(json)
+                if (root.optString("format") != "MoveMusicPlaylistBackup" ||
+                    root.optInt("version", -1) != 1) {
+                    throw IllegalArgumentException("Unsupported playlist backup")
+                }
+                val restored = linkedMapOf<String, MutableList<String>>()
+                val playlistArray = root.getJSONArray("playlists")
+                for (i in 0 until playlistArray.length()) {
+                    val item = playlistArray.getJSONObject(i)
+                    val name = item.optString("name").trim()
+                    if (name.isEmpty() || name == "همه آهنگ‌ها") continue
+                    val keys = restored.getOrPut(name) { mutableListOf() }
+                    val tracks = item.optJSONArray("tracks") ?: JSONArray()
+                    for (j in 0 until tracks.length()) {
+                        val track = tracks.optJSONObject(j) ?: continue
+                        var key = track.optString("stableKey")
+                        if (key.isBlank() && track.has("title") && track.has("displayName")) {
+                            key = stableTrackKey(
+                                track.optString("title", "بدون عنوان"),
+                                track.optString("artist", "هنرمند نامشخص"),
+                                track.optString("displayName"),
+                                track.optLong("duration", 0L),
+                                track.optLong("size", 0L)
+                            )
+                        }
+                        if (key.isNotBlank() && key !in keys) keys.add(key)
+                    }
+                }
+                if (restored.isEmpty()) throw IllegalArgumentException("No playlists found")
+                runOnUiThread { showRestoreOptions(restored) }
+            } catch (_: Exception) {
+                runOnUiThread { toast("فایل انتخاب‌شده معتبر نیست یا قابل خواندن نیست.") }
+            }
+        }.start()
+    }
+
+    private fun showRestoreOptions(imported: LinkedHashMap<String, MutableList<String>>) {
+        val trackCount = imported.values.sumOf { it.size }
+        AlertDialog.Builder(this)
+            .setTitle("بازیابی پلی‌لیست‌ها")
+            .setMessage(
+                "${imported.size} پلی‌لیست و $trackCount آهنگ در فایل پیدا شد.\n" +
+                    "در حالت ادغام، پلی‌لیست‌ها به پلی‌لیست‌های موجود اضافه می‌شوند. " +
+                    "در حالت جایگزینی، فقط پلی‌لیست‌های هم‌نام با نسخه بک‌آپ جایگزین می‌شوند."
+            )
+            .setNegativeButton("انصراف", null)
+            .setNeutralButton("جایگزینی") { _, _ ->
+                imported.forEach { (name, keys) -> playlists[name] = keys.toMutableList() }
+                finishPlaylistRestore(imported)
+            }
+            .setPositiveButton("ادغام") { _, _ ->
+                imported.forEach { (name, keys) ->
+                    val target = playlists.getOrPut(name) { mutableListOf() }
+                    val existing = target.toHashSet()
+                    keys.forEach { if (existing.add(it)) target.add(it) }
+                }
+                finishPlaylistRestore(imported)
+            }
+            .show()
+    }
+
+    private fun finishPlaylistRestore(imported: Map<String, List<String>>) {
+        savePlaylists()
+        val missing = imported.values.flatten().distinct().count { key ->
+            songs.none { it.stableKey == key }
+        }
+        currentPlaylist = imported.keys.firstOrNull() ?: currentPlaylist
+        displayedSongCount = 50
+        refreshBody()
+        toast(
+            if (missing == 0) "پلی‌لیست‌ها با موفقیت بازیابی شدند."
+            else "بازیابی انجام شد؛ $missing آهنگ فعلاً در حافظه‌های اسکن‌شده پیدا نشد."
+        )
     }
 
     private fun showPlaylistChooser() {
