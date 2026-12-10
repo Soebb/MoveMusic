@@ -1,6 +1,10 @@
 name: Build and Release MoveMusic APK
 
 on:
+  # Build this Coil upgrade branch on every push.
+  push:
+    branches:
+      - upgrade/coil-3.7.0
   # Build the installable experimental Release APK for pull requests.
   pull_request:
     branches:
